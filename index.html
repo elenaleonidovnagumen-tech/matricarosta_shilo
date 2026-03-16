@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Матрица Развития | SHiLO.DEV</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Библиотека для генерации Изображения -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #010502; margin: 0; color: white; overflow-x: hidden; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; height: 18px; width: 18px; border-radius: 50%; background: #a8ff53; box-shadow: 0 0 15px #10b981; cursor: pointer; }
+        .fade-in { animation: fadeIn 0.6s ease-out forwards; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(15px); } to { opacity: 1; transform: translateY(0); } }
+        .radar-glow { filter: drop-shadow(0 0 25px rgba(168, 255, 83, 0.3)); }
+        .tab-active { background: linear-gradient(135deg, #059669 0%, #10b981 100%) !important; color: white !important; box-shadow: 0 10px 25px rgba(16, 185, 129, 0.4); border-color: #34d399 !important; transform: translateY(-2px); }
+        
+        /* Стили для рендеринга изображения (скрытый контейнер) */
+        #report-capture {
+            position: absolute;
+            left: -9999px;
+            top: -9999px;
+            width: 1080px;
+            height: 1920px;
+            background: #050505;
+            padding: 80px 60px;
+            color: white;
+            display: flex;
+            flex-direction: column;
+            box-sizing: border-box;
+        }
+    </style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js";
+    import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js";
+    import { getFirestore, doc, setDoc, onSnapshot, getDoc } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
+    window.FirebaseSDK = { initializeApp, getAuth, signInAnonymously, onAuthStateChanged, getFirestore, doc, setDoc, onSnapshot, getDoc };
+</script>
+
+<script type="text/babel">
+const { useState, useEffect, useMemo, useRef } = React;
+
+const SCHEMA = [
+    { id: 'f_subs', type: 'number', label: 'Подписчики в Telegram', short: 'ТГ Сабы', category: 'number' },
+    { id: 'f_channels', type: 'number', label: 'Каналы трафика', short: 'Трафик', category: 'number' },
+    { id: 'f_lead_goal', type: 'number', label: 'Цель в лидах', short: 'Цель', category: 'number' },
+    { id: 'f_partner', type: 'select', label: 'Партнёрская сеть', short: 'Партнерка', options: ['Нет', 'Да'], category: 'select' },
+    { id: 'f_presentation', type: 'select', label: 'Самопрезентация', short: 'Презентация', options: ['Нет', 'Да'], category: 'select' },
+    { id: 'f_brand', type: 'scale', label: 'Личный бренд', short: 'Бренд', isIndex: true, category: 'scale' },
+    { id: 'f_manifestation', type: 'scale', label: 'Уровень проявленности', short: 'Проявл.', isIndex: true, category: 'scale' },
+    { id: 'f_positioning', type: 'scale', label: 'Позиционирование', short: 'Позиция', isIndex: true, category: 'scale' },
+    { id: 'f_cross_marketing', type: 'scale', label: 'Кросс-маркетинг', short: 'Кросс-М', isIndex: true, category: 'scale' },
+    { id: 'f_ai', type: 'scale', label: 'Применение нейросетей', short: 'AI/Нейро', isIndex: true, category: 'scale' },
+    { id: 'f_social', type: 'scale', label: 'Понимание загородки и знаний продукта', short: 'Загородка', isIndex: true, category: 'scale' },
+    { id: 'f_lead_magnet', type: 'scale', label: 'Лид-магнит', short: 'Магнит', isIndex: true, category: 'scale' },
+    { id: 'f_tg_pack', type: 'scale', label: 'Упаковка Telegram', short: 'ТГ Пак', isIndex: true, category: 'scale' },
+    { id: 'f_strategy', type: 'scale', label: 'Стратегия развития', short: 'Стратегия', isIndex: true, category: 'scale' }
+];
+
+const LOGO_URL = "https://lh3.googleusercontent.com/d/1NnGQBeZPV4k80Zpx4hRX9U7DgUBYW8cY";
+
+const App = () => {
+    const [currentUser, setCurrentUser] = useState(null);
+    const [targetUserId, setTargetUserId] = useState(null);
+    const [pointA, setPointA] = useState(() => JSON.parse(localStorage.getItem('matrix_pointA') || '{}'));
+    const [pointB, setPointB] = useState(() => JSON.parse(localStorage.getItem('matrix_pointB') || '{}'));
+    const [userName, setUserName] = useState(() => localStorage.getItem('matrix_user_name') || '');
+    const [activeTab, setActiveTab] = useState('tab-a');
+    const [isSyncing, setIsSyncing] = useState(false);
+    const [isReadOnly, setIsReadOnly] = useState(false);
+    const [mode, setMode] = useState("local");
+    const reportRef = useRef(null);
+
+    const isPointALocked = Object.keys(pointB).length > 0;
+
+    useEffect(() => {
+        const urlParams = new URLSearchParams(window.location.search);
+        const uidFromUrl = urlParams.get('uid');
+        const init = async () => {
+            if (window.FirebaseSDK && typeof __firebase_config !== 'undefined') {
+                const { initializeApp, getAuth, signInAnonymously, onAuthStateChanged, getFirestore } = window.FirebaseSDK;
+                try {
+                    const config = JSON.parse(__firebase_config);
+                    const app = initializeApp(config);
+                    const auth = getAuth(app);
+                    const db = getFirestore(app);
+                    window.appDb = db;
+                    window.appId = typeof __app_id !== 'undefined' ? __app_id : 'realtor-matrix-v1';
+                    await signInAnonymously(auth);
+                    onAuthStateChanged(auth, (u) => {
+                        setCurrentUser(u);
+                        if (u) setMode("cloud");
+                        if (uidFromUrl && uidFromUrl !== u?.uid) {
+                            setTargetUserId(uidFromUrl);
+                            setIsReadOnly(true);
+                            setActiveTab('tab-dashboard');
+                        } else {
+                            setTargetUserId(u?.uid);
+                        }
+                    });
+                } catch (e) { setMode("local"); }
+            }
+        };
+        init();
+    }, []);
+
+    useEffect(() => {
+        if (!targetUserId || !window.appDb) return;
+        const { doc, onSnapshot } = window.FirebaseSDK;
+        const docRef = doc(window.appDb, 'artifacts', window.appId, 'users', targetUserId, 'results', 'matrix');
+        return onSnapshot(docRef, (snap) => {
+            if (snap.exists()) {
+                const data = snap.data();
+                if (data.pointA) {
+                    setPointA(data.pointA);
+                    localStorage.setItem('matrix_pointA', JSON.stringify(data.pointA));
+                }
+                if (data.pointB) {
+                    setPointB(data.pointB);
+                    localStorage.setItem('matrix_pointB', JSON.stringify(data.pointB));
+                }
+                if (data.userName) setUserName(data.userName);
+            }
+        });
+    }, [targetUserId]);
+
+    const handleNameChange = async (e) => {
+        const val = e.target.value;
+        setUserName(val);
+        localStorage.setItem('matrix_user_name', val);
+        if (currentUser && !isReadOnly && window.FirebaseSDK) {
+            setIsSyncing(true);
+            const { doc, setDoc } = window.FirebaseSDK;
+            const docRef = doc(window.appDb, 'artifacts', window.appId, 'users', currentUser.uid, 'results', 'matrix');
+            await setDoc(docRef, { userName: val, updatedAt: new Date().toISOString() }, { merge: true });
+            setIsSyncing(false);
+        }
+    };
+
+    const handleUpdate = async (point, fieldId, value) => {
+        if (isReadOnly) return;
+        const next = point === 'A' ? { ...pointA, [fieldId]: value } : { ...pointB, [fieldId]: value };
+        point === 'A' ? setPointA(next) : setPointB(next);
+        
+        // Гарантированное сохранение на устройстве пользователя
+        localStorage.setItem(`matrix_point${point}`, JSON.stringify(next));
+
+        if (currentUser) {
+            setIsSyncing(true);
+            const { doc, setDoc } = window.FirebaseSDK;
+            const docRef = doc(window.appDb, 'artifacts', window.appId, 'users', currentUser.uid, 'results', 'matrix');
+            await setDoc(docRef, {
+                pointA: point === 'A' ? next : pointA,
+                pointB: point === 'B' ? next : pointB,
+                userName,
+                updatedAt: new Date().toISOString()
+            }, { merge: true });
+            setIsSyncing(false);
+        }
+    };
+
+    const stats = useMemo(() => {
+        const hasA = Object.keys(pointA).length > 2;
+        const hasB = Object.keys(pointB).length > 2;
+        let score = 0;
+        if (hasA && hasB) {
+            const deltas = SCHEMA.filter(f => f.isIndex).map(f => (Number(pointB[f.id]) || 0) - (Number(pointA[f.id]) || 0));
+            score = Math.min(Math.max(Math.round(50 + (deltas.reduce((s, v) => s + v, 0) / deltas.length) * 10), 0), 100);
+        }
+        return { hasA, hasB, both: hasA && hasB, score };
+    }, [pointA, pointB]);
+
+    const victoryInfo = useMemo(() => {
+        const badges = [];
+        if (stats.score >= 20) badges.push({ icon: '🔥', text: 'Прорыв Года' });
+        if (stats.score >= 50) badges.push({ icon: '🚀', text: 'Квантовый Скачок' });
+        if (Number(pointB.f_ai || 0) >= 8) badges.push({ icon: '🤖', text: 'Нейро-Мастер' });
+        if (Number(pointB.f_lead_goal || 0) > Number(pointA.f_lead_goal || 0)) badges.push({ icon: '🎯', text: 'Достигатор' });
+        if (badges.length === 0) badges.push({ icon: '🌱', text: 'Уверенный Старт' });
+
+        let summary = "Отличный старт! Продолжайте системно развивать выбранные направления и усиливать свои слабые стороны.";
+        if (stats.score > 15) summary = "Хорошая динамика! Вы заложили прочный фундамент для кратного роста и масштабирования.";
+        if (stats.score > 30) summary = "Выдающийся результат! Ваши показатели демонстрируют мощный прорыв в системе и понимании рынка.";
+        if (stats.score > 50) summary = "Абсолютная победа! Вы перешли на совершенно новый уровень масштаба и эффективности.";
+
+        return { badges, summary };
+    }, [stats.score, pointA, pointB]);
+
+    const downloadImage = async (isFinal = false) => {
+        const element = reportRef.current;
+        if (!element) return;
+        
+        try {
+            const canvas = await html2canvas(element, {
+                backgroundColor: '#050505',
+                scale: 2,
+                logging: false,
+                useCORS: true
+            });
+            const link = document.createElement('a');
+            link.download = isFinal ? `Matrix_Final_Report.png` : `Matrix_PointA_Report.png`;
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        } catch (err) {
+            console.error("Ошибка при создании изображения", err);
+        }
+    };
+
+    const RadarChart = ({ dataA, dataB, showB = true }) => {
+        const center = 150;
+        const radius = 100;
+        const scales = SCHEMA.filter(f => f.category === 'scale');
+        const step = (Math.PI * 2) / scales.length;
+        const getPoints = (data) => scales.map((f, i) => {
+            const v = (Number(data[f.id]) || 0) / 10;
+            return `${center + radius * v * Math.cos(i * step - Math.PI/2)},${center + radius * v * Math.sin(i * step - Math.PI/2)}`;
+        }).join(' ');
+        
+        return (
+            <svg viewBox="0 0 300 300" className="w-full h-auto max-w-[280px] radar-glow">
+                {[0.2, 0.4, 0.6, 0.8, 1].map(r => <circle key={r} cx={center} cy={center} r={radius * r} fill="none" stroke="rgba(255,255,255,0.05)" />)}
+                {Object.keys(dataA).length > 0 && <polygon points={getPoints(dataA)} fill="#10b98111" stroke="#10b981" strokeWidth="2" strokeDasharray="3" />}
+                {showB && Object.keys(dataB).length > 0 && <polygon points={getPoints(dataB)} fill="#a8ff5333" stroke="#a8ff53" strokeWidth="3" />}
+                {scales.map((f, i) => (
+                    <text key={i} x={center + (radius + 25) * Math.cos(i * step - Math.PI/2)} y={center + (radius + 20) * Math.sin(i * step - Math.PI/2)} fill="white" fillOpacity="0.4" fontSize="7" textAnchor="middle" fontWeight="bold" className="uppercase tracking-tighter">
+                        {f.short}
+                    </text>
+                ))}
+            </svg>
+        );
+    };
+
+    return (
+        <div className="min-h-screen bg-[#010502] text-white overflow-x-hidden pb-10">
+            {/* Скрытый блок для генерации картинки */}
+            <div id="report-capture" ref={reportRef}>
+                {/* Header */}
+                <div className="text-center mb-6">
+                    <h1 className="text-[75px] font-black uppercase tracking-wider text-[#34d399] mb-4 leading-none">Итоговый отчёт</h1>
+                    <h2 className="text-[35px] font-bold uppercase tracking-widest text-[#a8ff53] mb-8 leading-none">Матрица Развития</h2>
+                    <p className="text-[24px] text-gray-400">Дата: {new Date().toLocaleDateString('ru-RU')} | Ученик: {userName || 'Не указан'}</p>
+                </div>
+                
+                <div className="w-full h-[2px] bg-[#10b981] mb-8 shadow-[0_0_15px_#10b981]"></div>
+
+                {/* Dashboard Visuals inside Report (New) */}
+                {activeTab === 'tab-victory' && stats.hasA && stats.hasB && (
+                    <div className="flex gap-6 mb-8 h-[380px]">
+                        <div className="flex-[0.4] bg-[#022c22] border-2 border-[#10b981] rounded-[30px] flex flex-col items-center justify-center relative shadow-[0_0_30px_rgba(16,185,129,0.1)]">
+                            <h3 className="absolute top-6 text-[#34d399] font-black uppercase text-xl tracking-[0.2em] text-center w-full">Общий Рост</h3>
+                            <div className="relative w-56 h-56 flex items-center justify-center mt-8">
+                                <svg className="w-full h-full transform -rotate-90">
+                                    <circle cx="112" cy="112" r="100" fill="none" stroke="rgba(255,255,255,0.05)" strokeWidth="16" />
+                                    <circle cx="112" cy="112" r="100" fill="none" stroke="#a8ff53" strokeWidth="16" strokeDasharray={2 * Math.PI * 100} strokeDashoffset={(1 - stats.score / 100) * (2 * Math.PI * 100)} strokeLinecap="round" className="drop-shadow-[0_0_20px_#a8ff53]" />
+                                </svg>
+                                <span className="absolute text-[75px] font-black text-white italic">{stats.score}%</span>
+                            </div>
+                        </div>
+                        <div className="flex-[0.6] bg-[#022c22] border-2 border-[#10b981] rounded-[30px] flex flex-col items-center justify-center relative shadow-[0_0_30px_rgba(16,185,129,0.1)] overflow-hidden">
+                            <h3 className="absolute top-6 text-[#34d399] font-black uppercase text-xl tracking-[0.2em] text-center w-full z-10">Архитектура Навыков</h3>
+                            <div className="mt-12 scale-[1.35] opacity-90">
+                                <RadarChart dataA={pointA} dataB={pointB} showB={true} />
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {/* Table */}
+                <div className="flex-1 w-full flex flex-col">
+                    <div className="grid grid-cols-12 bg-[#022c22] border-y-2 border-[#10b981] py-4 px-6 mb-4 items-center">
+                        <div className="col-span-6 text-[22px] font-bold text-[#34d399] uppercase">Показатель</div>
+                        <div className="col-span-2 text-[22px] font-bold text-[#34d399] uppercase text-center leading-tight">Точка<br/>A</div>
+                        <div className="col-span-2 text-[22px] font-bold text-[#34d399] uppercase text-center leading-tight">Точка<br/>B</div>
+                        <div className="col-span-2 text-[22px] font-bold text-[#34d399] uppercase text-center leading-tight">Итог</div>
+                    </div>
+                    
+                    <div className="flex flex-col px-6">
+                        {SCHEMA.map((f, i) => {
+                            const valA = pointA[f.id] === undefined || pointA[f.id] === '' ? (f.type === 'select' ? 'Нет' : '0') : pointA[f.id];
+                            const valB = pointB[f.id] === undefined || pointB[f.id] === '' ? (f.type === 'select' ? 'Нет' : '0') : pointB[f.id];
+                            
+                            let diffStr = '0';
+                            let diffColor = 'text-[#94a3b8]';
+                            
+                            if (f.type === 'number' || f.type === 'scale') {
+                                const diff = (Number(valB) || 0) - (Number(valA) || 0);
+                                diffStr = diff > 0 ? `+${diff}` : (diff < 0 ? `${diff}` : '0');
+                                diffColor = diff > 0 ? 'text-[#a8ff53]' : (diff < 0 ? 'text-[#ef4444]' : 'text-[#94a3b8]');
+                            } else {
+                                if (valA === 'Нет' && valB === 'Да') { diffStr = '+'; diffColor = 'text-[#a8ff53]'; }
+                                else if (valA === 'Да' && valB === 'Нет') { diffStr = '-'; diffColor = 'text-[#ef4444]'; }
+                                else diffColor = 'text-[#94a3b8]';
+                            }
+
+                            return (
+                                <div key={f.id} className="grid grid-cols-12 items-center py-3 border-b border-white/5">
+                                    <div className="col-span-6 text-[24px] text-white/90 pr-4 leading-tight">{f.label}</div>
+                                    <div className="col-span-2 text-[28px] font-bold text-white text-center">{valA}</div>
+                                    <div className="col-span-2 text-[28px] font-bold text-white text-center">{valB}</div>
+                                    <div className={`col-span-2 text-[28px] font-black text-center ${diffColor}`}>{diffStr}</div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+
+                {/* Footer Box */}
+                {(!stats.hasB || activeTab !== 'tab-victory') && (
+                    <div className="mt-auto border-4 border-[#064e3b] bg-[#022c22]/30 rounded-[30px] py-12 px-6 flex items-center justify-center shadow-[0_0_50px_rgba(16,185,129,0.1)] mb-10">
+                        <h3 className="text-[60px] font-black uppercase text-[#a8ff53] tracking-wider text-center leading-tight drop-shadow-[0_0_15px_rgba(168,255,83,0.3)]">
+                            Общий индекс роста:<br/>+{stats.score}%
+                        </h3>
+                    </div>
+                )}
+            </div>
+
+            <div className="fixed inset-0 pointer-events-none opacity-20">
+                <div className="absolute top-[-10%] left-[-10%] w-[70%] h-[70%] bg-emerald-900/40 rounded-full blur-[180px]" />
+            </div>
+
+            <header className="sticky top-0 z-50 bg-[#060d09]/90 backdrop-blur-xl border-b border-white/5 p-4 flex justify-between items-center px-6">
+                <div className="flex items-center gap-4">
+                    <img src={LOGO_URL} alt="Logo" className="w-10 h-10 md:w-14 md:h-14 object-contain" />
+                    <div className="flex flex-col">
+                        <h1 className="text-xl md:text-2xl font-black bg-gradient-to-r from-emerald-400 to-lime-300 bg-clip-text text-transparent uppercase tracking-tighter italic">МАТРИЦА РАЗВИТИЯ</h1>
+                    </div>
+                </div>
+            </header>
+
+            <main className="max-w-6xl mx-auto p-4 relative z-10">
+                {/* Ввод Имени Участника (New) */}
+                <div className="flex justify-center mb-6 fade-in">
+                    <input 
+                        type="text" 
+                        value={userName} 
+                        onChange={handleNameChange} 
+                        disabled={isReadOnly}
+                        placeholder="ВАШЕ ИМЯ ИЛИ ФАМИЛИЯ..." 
+                        className="bg-[#0c120e]/80 border border-emerald-500/30 text-emerald-400 placeholder-emerald-800/50 font-black tracking-widest text-center rounded-2xl px-6 py-4 w-full max-w-lg focus:outline-none focus:border-emerald-400 focus:shadow-[0_0_20px_rgba(16,185,129,0.2)] transition-all uppercase"
+                    />
+                </div>
+
+                <nav className="flex gap-2 overflow-x-auto no-scrollbar pb-6 mb-2">
+                    {['tab-a', 'tab-b', 'tab-dashboard', 'tab-victory'].map(id => {
+                        if (isReadOnly && (id === 'tab-a' || id === 'tab-b')) return null;
+                        return (
+                            <button key={id} onClick={() => setActiveTab(id)} className={`flex items-center gap-3 px-8 py-3 rounded-full font-black text-xs uppercase transition-all shrink-0 ${activeTab === id ? 'tab-active' : 'bg-white/5 text-gray-500 hover:bg-white/10'}`}>
+                                {id === 'tab-a' ? '🎯 Точка А' : id === 'tab-b' ? '⚡ Точка Б' : id === 'tab-dashboard' ? '📊 Дашборд' : '🏆 Победа'}
+                            </button>
+                        );
+                    })}
+                </nav>
+
+                {activeTab === 'tab-a' && (
+                    <div className="space-y-8 fade-in">
+                        {isPointALocked && (
+                            <div className="bg-[#060d09] border border-emerald-500/50 text-emerald-400 p-4 rounded-2xl shadow-[0_0_15px_rgba(16,185,129,0.2)] text-center text-xs font-black uppercase tracking-widest flex items-center justify-center gap-3">
+                                <span className="text-lg">🔒</span> Точка А зафиксирована (сохранена)
+                            </div>
+                        )}
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                            {SCHEMA.map(f => (
+                                <div key={f.id} className="bg-[#0c120e] p-6 rounded-2xl border border-white/5 hover:border-emerald-500/40 transition-all shadow-xl">
+                                    <label className="block text-[10px] font-black mb-4 text-emerald-400/60 uppercase tracking-widest leading-tight h-8 overflow-hidden">{f.label}</label>
+                                    {f.type === 'scale' ? (
+                                        <div className="flex items-center gap-4">
+                                            <input disabled={isReadOnly || isPointALocked} type="range" min="0" max="10" step="1" value={pointA[f.id] || 0} onChange={(e) => handleUpdate('A', f.id, e.target.value)} className="flex-1 accent-emerald-400 h-1.5 bg-white/10 rounded-lg appearance-none cursor-pointer" />
+                                            <div className="w-10 h-10 flex items-center justify-center bg-black rounded-xl font-black text-emerald-400 border border-emerald-500/20">{pointA[f.id] || 0}</div>
+                                        </div>
+                                    ) : f.type === 'select' ? (
+                                        <select disabled={isReadOnly || isPointALocked} value={pointA[f.id] || 'Нет'} onChange={(e) => handleUpdate('A', f.id, e.target.value)} className="w-full bg-black border border-white/10 rounded-xl p-3 text-white focus:border-emerald-400 outline-none font-bold">
+                                            {f.options.map(o => <option key={o} value={o}>{o}</option>)}
+                                        </select>
+                                    ) : (
+                                        <input disabled={isReadOnly || isPointALocked} type="number" value={pointA[f.id] || ''} onChange={(e) => handleUpdate('A', f.id, e.target.value)} placeholder="0" className="w-full bg-black border border-white/10 rounded-xl p-3 text-white focus:border-emerald-400 outline-none text-xl font-bold" />
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                        {stats.hasA && (
+                            <div className="flex justify-center pb-10">
+                                <button onClick={() => downloadImage(false)} className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 font-black uppercase py-4 px-10 rounded-2xl transition-all hover:bg-emerald-500/30 text-xs shadow-[0_0_15px_rgba(16,185,129,0.1)]">
+                                    Скачать карточку Точки А
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {activeTab === 'tab-b' && (
+                    <div className="space-y-8 fade-in">
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                            {SCHEMA.map(f => (
+                                <div key={f.id} className="bg-[#0c120e] p-6 rounded-2xl border border-white/5 hover:border-emerald-500/40 transition-all shadow-xl">
+                                    <label className="block text-[10px] font-black mb-4 text-emerald-400/60 uppercase tracking-widest leading-tight h-8 overflow-hidden">{f.label}</label>
+                                    {f.type === 'scale' ? (
+                                        <div className="flex items-center gap-4">
+                                            <input disabled={isReadOnly} type="range" min="0" max="10" step="1" value={pointB[f.id] || 0} onChange={(e) => handleUpdate('B', f.id, e.target.value)} className="flex-1 accent-emerald-400 h-1.5 bg-white/10 rounded-lg appearance-none cursor-pointer" />
+                                            <div className="w-10 h-10 flex items-center justify-center bg-black rounded-xl font-black text-emerald-400 border border-emerald-500/20">{pointB[f.id] || 0}</div>
+                                        </div>
+                                    ) : f.type === 'select' ? (
+                                        <select disabled={isReadOnly} value={pointB[f.id] || 'Нет'} onChange={(e) => handleUpdate('B', f.id, e.target.value)} className="w-full bg-black border border-white/10 rounded-xl p-3 text-white focus:border-emerald-400 outline-none font-bold">
+                                            {f.options.map(o => <option key={o} value={o}>{o}</option>)}
+                                        </select>
+                                    ) : (
+                                        <input disabled={isReadOnly} type="number" value={pointB[f.id] || ''} onChange={(e) => handleUpdate('B', f.id, e.target.value)} placeholder="0" className="w-full bg-black border border-white/10 rounded-xl p-3 text-white focus:border-emerald-400 outline-none text-xl font-bold" />
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
+                {activeTab === 'tab-dashboard' && (
+                    <div className="space-y-8 fade-in">
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                            <div className="lg:col-span-4 bg-[#060d09] p-10 rounded-[3rem] border-2 border-emerald-500/30 flex flex-col items-center justify-center shadow-2xl relative overflow-hidden group">
+                                <h3 className="text-emerald-400 font-black uppercase text-xs mb-10 tracking-[0.4em] text-center italic">Прогресс Роста</h3>
+                                <div className="relative w-48 h-48 flex items-center justify-center">
+                                    <svg className="w-full h-full transform -rotate-90">
+                                        <circle cx="96" cy="96" r="88" fill="none" stroke="rgba(255,255,255,0.03)" strokeWidth="12" />
+                                        <circle cx="96" cy="96" r="88" fill="none" stroke="#a8ff53" strokeWidth="12" strokeDasharray={2 * Math.PI * 88} strokeDashoffset={(1 - stats.score / 100) * (2 * Math.PI * 88)} strokeLinecap="round" className="drop-shadow-[0_0_15px_#a8ff53]" />
+                                    </svg>
+                                    <span className="absolute text-7xl font-black italic tracking-tighter">{stats.score}%</span>
+                                </div>
+                            </div>
+                            <div className="lg:col-span-8 bg-[#060d09] p-8 rounded-[3rem] border border-white/5 shadow-2xl flex flex-col items-center justify-center">
+                                <h3 className="text-emerald-400 font-black uppercase text-xs mb-6 tracking-[0.4em] italic">Геометрия Прогресса (A vs B)</h3>
+                                <RadarChart dataA={pointA} dataB={pointB} showB={true} />
+                            </div>
+                            
+                            {/* Динамика по навыкам (New) */}
+                            {stats.both && (
+                                <div className="lg:col-span-12 bg-[#060d09] p-10 rounded-[3rem] border border-emerald-500/20 shadow-2xl mt-4">
+                                    <h3 className="text-emerald-400 font-black uppercase text-sm mb-10 tracking-[0.4em] italic text-center">Динамика по навыкам</h3>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-x-16 gap-y-8">
+                                        {SCHEMA.filter(f => f.type === 'scale').map(f => {
+                                            const valA = Number(pointA[f.id]) || 0;
+                                            const valB = Number(pointB[f.id]) || 0;
+                                            const diff = valB - valA;
+                                            return (
+                                                <div key={f.id} className="space-y-3">
+                                                    <div className="flex justify-between items-end">
+                                                        <span className="text-xs uppercase font-bold text-white/70">{f.label}</span>
+                                                        <span className={`text-sm font-black ${diff > 0 ? 'text-[#a8ff53]' : diff < 0 ? 'text-red-400' : 'text-white/40'}`}>
+                                                            {diff > 0 ? `+${diff}` : diff}
+                                                        </span>
+                                                    </div>
+                                                    <div className="relative h-3 bg-white/5 rounded-full overflow-hidden flex">
+                                                        <div className="absolute top-0 left-0 h-full bg-white/20 rounded-full transition-all duration-1000 z-10" style={{ width: `${(valA / 10) * 100}%` }}></div>
+                                                        <div className="absolute top-0 left-0 h-full bg-gradient-to-r from-emerald-500 to-lime-400 rounded-full transition-all duration-1000 z-20 opacity-80 shadow-[0_0_15px_#34d399]" style={{ width: `${(valB / 10) * 100}%` }}></div>
+                                                    </div>
+                                                </div>
+                                            )
+                                        })}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                )}
+
+                {activeTab === 'tab-victory' && (
+                    <div className="text-center py-10 fade-in flex flex-col items-center max-w-4xl mx-auto">
+                        <div className="text-[120px] mb-6 drop-shadow-[0_0_40px_#a8ff53] animate-bounce">🏆</div>
+                        <h1 className="text-5xl font-black uppercase italic tracking-tighter text-white mb-2">ЛИЧНАЯ ПОБЕДА</h1>
+                        <p className="text-3xl text-emerald-400 font-bold mb-8 uppercase tracking-widest italic drop-shadow-[0_0_15px_rgba(16,185,129,0.5)]">Матрица +{stats.score}%</p>
+                        
+                        {/* Награды и Резюме (New) */}
+                        {stats.both && (
+                            <div className="w-full bg-[#0c120e] border border-emerald-500/30 rounded-3xl p-8 mb-12 shadow-2xl relative overflow-hidden">
+                                <div className="absolute top-[-50%] left-[-10%] w-[120%] h-[200%] bg-emerald-900/10 blur-[100px] pointer-events-none"></div>
+                                
+                                <h3 className="text-white/50 text-[10px] font-black uppercase tracking-[0.4em] mb-6">Полученные Награды</h3>
+                                <div className="flex flex-wrap justify-center gap-4 mb-8 relative z-10">
+                                    {victoryInfo.badges.map((b, i) => (
+                                        <div key={i} className="bg-white/5 border border-white/10 backdrop-blur-md rounded-2xl px-6 py-4 flex items-center gap-3 shadow-lg hover:border-emerald-500/50 transition-all cursor-default hover:-translate-y-1">
+                                            <span className="text-3xl">{b.icon}</span>
+                                            <span className="text-sm font-bold text-white uppercase tracking-wider">{b.text}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                                
+                                <div className="bg-black/40 rounded-2xl p-6 border border-emerald-500/20 relative z-10">
+                                    <h3 className="text-emerald-500/60 text-[10px] font-black uppercase tracking-[0.4em] mb-4">Резюме системы</h3>
+                                    <p className="text-lg text-emerald-100/90 font-medium italic leading-relaxed">{victoryInfo.summary}</p>
+                                </div>
+                            </div>
+                        )}
+
+                        {!isReadOnly && (
+                            <div className="flex flex-col gap-4">
+                                <button onClick={() => downloadImage(true)} className="bg-gradient-to-r from-emerald-500 to-lime-500 text-black font-black uppercase py-6 px-12 rounded-3xl transition-all hover:scale-105 shadow-[0_20px_50px_rgba(168,255,83,0.3)] text-lg border-2 border-[#a8ff53]">
+                                    ОТПРАВИТЬ ОТЧЕТ
+                                </button>
+                                <p className="text-white/30 text-[10px] uppercase tracking-widest mt-2">Будет сохранено стильное изображение для сторис (9:16)</p>
+                            </div>
+                        )}
+                    </div>
+                )}
+            </main>
+
+            <footer className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none">
+                <div className="bg-black/80 backdrop-blur-xl border border-white/10 px-10 py-3 rounded-full flex gap-5 items-center shadow-2xl pointer-events-auto">
+                    <span className="text-[9px] font-black text-emerald-500 uppercase tracking-[0.4em]">SHiLO.DEV System v6.0</span>
+                </div>
+            </footer>
+        </div>
+    );
+};
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App />);
+</script>
+</body>
+</html>
